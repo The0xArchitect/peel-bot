@@ -12,7 +12,7 @@ from pathlib import Path
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
-from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramRetryAfter, TelegramUnauthorizedError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramUnauthorizedError
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
     BotCommand, BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, TelegramObject,
@@ -22,7 +22,7 @@ from aiogram.utils.token import TokenValidationError
 from magic_filter import RegexpMode
 
 from . import config, pack
-from .jobs import Converter, Sticker
+from .jobs import Converter, Sticker, keep_trying
 
 log = logging.getLogger(__name__)
 router = Router()
@@ -216,23 +216,24 @@ async def deliver(
         await say(status, f"{name}: sending…")
         for item in result.packs:
             kind = "animated" if item.animated else "static"
-            await send(message, item, f"<b>{escape(item.title)}</b>\n{item.count} {kind} stickers. Tap to open in Peel.")
+            try:
+                await send(message, item, f"<b>{escape(item.title)}</b>\n{item.count} {kind} stickers. Tap to open in Peel.")
+            except TelegramAPIError:
+                log.exception("sending %s failed", item.filename)
+                await say(status, f"{name}: I converted it but couldn't send it. Try again, the next run will be quick.")
+                return False
         await say(status, summary(name, result.packs, result.failed))
         return True
 
 
 async def send(message: Message, item: pack.PackFile, caption: str) -> None:
-    for last_try in (False, True):
-        try:
-            await message.answer_document(
-                BufferedInputFile(item.data, item.filename), caption=caption,
-                disable_content_type_detection=True, request_timeout=UPLOAD_SECONDS,
-            )
-            return
-        except TelegramRetryAfter as error:
-            if last_try:
-                raise
-            await asyncio.sleep(error.retry_after)
+    async def upload() -> None:
+        await message.answer_document(
+            BufferedInputFile(item.data, item.filename), caption=caption,
+            disable_content_type_detection=True, request_timeout=UPLOAD_SECONDS,
+        )
+
+    await keep_trying(upload)
 
 
 def summary(name: str, packs: list[pack.PackFile], failed: list[tuple[int, Sticker, str]]) -> str:

@@ -7,12 +7,17 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter, TelegramServerError
+from aiohttp import ClientError
+
 from . import convert, pack
 
 log = logging.getLogger(__name__)
 
 WORKERS = 4
 TIMEOUT_SECONDS = 120
+TRIES = 5
+PASSING_PROBLEMS = (TelegramNetworkError, TelegramRetryAfter, TelegramServerError, ClientError, TimeoutError)
 
 
 @dataclass(frozen=True)
@@ -31,6 +36,19 @@ class Result:
 
 Download = Callable[[str, Path], Awaitable[None]]
 Progress = Callable[[int, int], Awaitable[None]]
+
+
+async def keep_trying(action: Callable[[], Awaitable[None]], first_wait: float = 1.0) -> None:
+    """Repeat an action that failed for a reason that usually passes, such as a dropped connection."""
+    for attempt in range(TRIES):
+        try:
+            return await action()
+        except PASSING_PROBLEMS as error:
+            if attempt == TRIES - 1:
+                raise
+            wait = max(first_wait * 2**attempt, getattr(error, "retry_after", 0))
+            log.info("retrying in %.0fs: %s", wait, error)
+            await asyncio.sleep(wait)
 
 
 class Converter:
@@ -80,7 +98,7 @@ class Converter:
                 return target
             source = self.cache / f"{sticker.unique_id}{suffix}.{sticker.kind}"
             try:
-                await self.download(sticker.file_id, source)
+                await keep_trying(lambda: self.download(sticker.file_id, source))
                 await self.convert(sticker.kind, source, target, animate)
             finally:
                 source.unlink(missing_ok=True)

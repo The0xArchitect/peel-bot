@@ -116,3 +116,20 @@ def test_broken_file_fails_with_a_reason(tmp_path):
                          capture_output=True, text=True)
     assert run.returncode == 1 and "gzip" in run.stderr.lower()
     assert not target.exists()
+
+
+def test_dropped_frames_keep_the_original_pace():
+    """At 20fps from 30fps every third frame goes, so the gaps must alternate rather than be even."""
+    frames = [Image.effect_noise((512, 512), 90).convert("RGBA").resize((40, 40)).resize((512, 512)) for _ in range(30)]
+    import peel_bot.convert as module
+
+    seen = []
+    def record(picked, durations, lowest):
+        seen.append(durations)
+        return b"x" if len(picked) == 20 else None
+    original, module.best_that_fits = module.best_that_fits, record
+    try:
+        module.encode_animated(frames, 30)
+    finally:
+        module.best_that_fits = original
+    assert sum(seen[-1]) == 1000 and seen[-1][:4] == [33, 67, 33, 67]

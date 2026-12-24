@@ -23,12 +23,16 @@ MAX_DURATION_MS = 10_000
 MAX_FPS = 30
 
 # Bump when output changes, so cached conversions are redone.
-VERSION = 1
+VERSION = 2
 
 # Tried in order. Quality drops before smoothness, and detail goes last.
 # (frames per second, lowest quality allowed, detail as a fraction of full size)
-STEPS = [(30, 45, 1.0), (20, 35, 1.0), (15, 20, 1.0), (10, 5, 1.0), (10, 5, 0.5), (8, 0, 0.25)]
-TOP_QUALITY = 85
+STEPS = [(30, 25, 1.0), (20, 25, 1.0), (15, 20, 1.0), (10, 5, 1.0), (10, 5, 0.5), (8, 0, 0.25)]
+
+# Transparency can cost more bytes than the picture. At 50 edges still look clean,
+# so anything that doesn't fit at BEST uses that.
+BEST = (85, 85)  # quality of colours, of transparency
+GOOD = (75, 50)
 
 
 class ConversionError(Exception):
@@ -147,72 +151,72 @@ def encode_static(image: Image.Image) -> bytes:
 
 
 def encode_animated(frames: list[Image.Image], fps: float) -> bytes:
-    length_ms = min(MAX_DURATION_MS, round(len(frames) * 1000 / fps))
-    for step_fps, lowest, detail in STEPS:
-        if step_fps > fps and step_fps != STEPS[0][0]:
-            continue
-        count = min(len(frames), max(1, round(length_ms / 1000 * step_fps)))
-        picked = [frames[i * len(frames) // count] for i in range(count)]
-        if detail < 1:
-            small = (round(SIZE * detail),) * 2
-            picked = [resize(resize(f, small), (SIZE, SIZE)) for f in picked]
-        data = best_quality(picked, length_ms, lowest)
-        if data:
-            return data
-    raise ConversionError("could not get the animation under 500KB")
-
-
-def best_quality(frames: list[Image.Image], length_ms: int, lowest: int) -> bytes | None:
-    """The highest quality between `lowest` and the top that fits, or None."""
-    if hopeless(frames, lowest):
-        return None
-    data = encode_frames(frames, length_ms, TOP_QUALITY)
-    if len(data) <= MAX_ANIMATED_BYTES:
-        return data
-    best = encode_frames(frames, length_ms, lowest)
-    if len(best) > MAX_ANIMATED_BYTES:
-        return None
-    low, high = lowest, TOP_QUALITY
-    while high - low > 6:
-        middle = (low + high) // 2
-        data = encode_frames(frames, length_ms, middle)
-        if len(data) <= MAX_ANIMATED_BYTES:
-            low, best = middle, data
-        else:
-            high = middle
-    return best
-
-
-def hopeless(frames: list[Image.Image], lowest: int) -> bool:
-    """Whether a short run of frames shows that even `lowest` is far too big.
-
-    Encoding everything takes seconds, so this is worth knowing first. Twice the
-    limit leaves room for a run that is busier than the rest.
-    """
-    run = 6
-    if len(frames) <= run * 2:
-        return False
-    middle = len(frames) // 2
-    sample = encode_frames(frames[middle : middle + run], run * 50, lowest)
-    return len(sample) / run * len(frames) > MAX_ANIMATED_BYTES * 2
-
-
-def encode_frames(frames: list[Image.Image], length_ms: int, quality: int) -> bytes:
     if all(f.tobytes() == frames[0].tobytes() for f in frames[1:]):
         # The encoder merges identical frames, and WhatsApp rejects a one-frame
         # "animation". Change one corner pixel's alpha so that two survive.
         nudged = frames[0].copy()
         r, g, b, a = nudged.getpixel((0, 0))
         nudged.putpixel((0, 0), (r, g, b, a + 1 if a < 128 else a - 1))
-        frames = [frames[0], nudged]
-        length_ms = max(length_ms, 1000)
-    # Whole milliseconds that add up to exactly length_ms.
-    edges = [i * length_ms // len(frames) for i in range(len(frames) + 1)]
+        frames, fps = [frames[0], nudged], 2
+    length_ms = min(MAX_DURATION_MS, round(len(frames) * 1000 / fps))
+    for step_fps, lowest, detail in STEPS:
+        if step_fps > fps and step_fps != STEPS[0][0]:
+            continue
+        count = min(len(frames), max(2, round(length_ms / 1000 * step_fps)))
+        kept = [i * len(frames) // count for i in range(count)]
+        # Each frame stays until the next kept one was due, so motion keeps its pace.
+        starts = [i * length_ms // len(frames) for i in [*kept, len(frames)]]
+        durations = [b - a for a, b in zip(starts, starts[1:])]
+        picked = [frames[i] for i in kept]
+        if detail < 1:
+            small = (round(SIZE * detail),) * 2
+            picked = [resize(resize(f, small), (SIZE, SIZE)) for f in picked]
+        data = best_that_fits(picked, durations, lowest)
+        if data:
+            return data
+    raise ConversionError("could not get the animation under 500KB")
+
+
+def best_that_fits(frames: list[Image.Image], durations: list[int], lowest: int) -> bytes | None:
+    if hopeless(frames, lowest):
+        return None
+    for quality, alpha in (BEST, GOOD):
+        data = encode_frames(frames, durations, quality, alpha)
+        if len(data) <= MAX_ANIMATED_BYTES:
+            return data
+    good_size = len(data)
+    low = encode_frames(frames, durations, lowest, GOOD[1])
+    if len(low) > MAX_ANIMATED_BYTES:
+        return None
+    # Size grows steadily with quality, so aim just under the limit instead of searching.
+    share = (MAX_ANIMATED_BYTES * 0.96 - len(low)) / (good_size - len(low))
+    quality = int(lowest + share * (GOOD[0] - lowest))
+    if quality > lowest:
+        data = encode_frames(frames, durations, quality, GOOD[1])
+        if len(data) <= MAX_ANIMATED_BYTES:
+            return data
+    return low
+
+
+def hopeless(frames: list[Image.Image], lowest: int) -> bool:
+    """Whether a short run of frames shows that even `lowest` is far too big.
+
+    Encoding everything takes seconds, so this is worth knowing first. Half as
+    much again leaves room for a run that is busier than the rest.
+    """
+    run = 6
+    if len(frames) <= run * 2:
+        return False
+    middle = len(frames) // 2
+    sample = encode_frames(frames[middle : middle + run], [50] * run, lowest, GOOD[1])
+    return len(sample) / run * len(frames) > MAX_ANIMATED_BYTES * 1.5
+
+
+def encode_frames(frames: list[Image.Image], durations: list[int], quality: int, alpha: int) -> bytes:
     out = io.BytesIO()
     frames[0].save(
-        out, "WEBP", save_all=True, append_images=frames[1:], loop=0,
-        duration=[b - a for a, b in zip(edges, edges[1:])],
-        quality=quality, alpha_quality=max(quality, 50), method=2,
+        out, "WEBP", save_all=True, append_images=frames[1:], loop=0, duration=durations,
+        quality=quality, alpha_quality=alpha, method=2,
     )
     return out.getvalue()
 

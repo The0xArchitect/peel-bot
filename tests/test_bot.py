@@ -10,6 +10,7 @@ import pytest
 from aiogram import Bot, methods
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
+from aiogram.exceptions import TelegramNetworkError
 from aiogram.types import CallbackQuery, Chat, Message, StickerSet, Update, User
 from aiogram.types import Sticker as TelegramSticker
 
@@ -25,7 +26,7 @@ CHAT = Chat(id=OWNER, type="private")
 class FakeTelegram(BaseSession):
     def __init__(self, sets):
         super().__init__()
-        self.sets, self.calls = sets, []
+        self.sets, self.calls, self.uploads_fail = sets, [], False
 
     async def make_request(self, bot, method, timeout=None):
         self.calls.append(method)
@@ -34,6 +35,8 @@ class FakeTelegram(BaseSession):
                 from aiogram.exceptions import TelegramBadRequest
                 raise TelegramBadRequest(method=method, message="STICKERSET_INVALID")
             return self.sets[method.name]
+        if isinstance(method, methods.SendDocument) and self.uploads_fail:
+            raise TelegramNetworkError(method=method, message="Connection reset by peer")
         if isinstance(method, (methods.SendMessage, methods.SendDocument, methods.EditMessageText)):
             return Message(message_id=999, date=datetime.now(), chat=CHAT, text="x").as_(bot)
         return True
@@ -63,7 +66,7 @@ class World:
         make_webm(self.files / "w", disc_frames(6, (512, 512)))
         make_static(self.files / "s")
         (self.files / "broken").write_bytes(b"junk")
-        self.downloads = []
+        self.downloads, self.fail_first = [], 0
         self.telegram = FakeTelegram({})
         self.bot = Bot("1:x", session=self.telegram, default=DefaultBotProperties(parse_mode="HTML"))
         router._parent_router = None  # the module's router is reused between tests
@@ -71,6 +74,9 @@ class World:
         self.dispatcher = dispatcher(settings, Converter(data, self.download))
 
     async def download(self, file_id, target):
+        if self.fail_first:
+            self.fail_first -= 1
+            raise TelegramNetworkError(method=None, message="Connection reset by peer")
         self.downloads.append(file_id)
         shutil.copy(self.files / file_id.split("-")[0], target)
 
@@ -130,6 +136,22 @@ async def test_collection(world):
     assert (manifest["name"], manifest["animated"], len(manifest["stickers"])) == ("Best of", True, 3)
     await world.message(text="/collection")
     assert "0 stickers" in world.telegram.texts()[-1]
+
+
+async def test_dropped_connections_are_retried(world, monkeypatch):
+    waits = []
+    async def no_wait(seconds):
+        waits.append(seconds)
+    monkeypatch.setattr("peel_bot.jobs.asyncio.sleep", no_wait)
+    world.fail_first = 2
+    world.add_set("Cats", [sticker(f"t-{i}", "tgs") for i in range(3)])
+    await world.message(text="t.me/addstickers/Cats")
+    assert "3 stickers in 1 pack" in world.telegram.texts()[-1] and "Skipped" not in world.telegram.texts()[-1]
+    assert len(waits) == 2
+
+    world.telegram.uploads_fail = True
+    await world.message(text="t.me/addstickers/Cats")
+    assert "couldn't send" in world.telegram.texts()[-1]
 
 
 async def test_strangers_get_nothing_but_their_id(world):
