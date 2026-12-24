@@ -1,7 +1,10 @@
 """Download, convert and package a list of stickers."""
 
 import asyncio
+import hashlib
+import json
 import logging
+import os
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -14,7 +17,7 @@ from . import convert, pack
 
 log = logging.getLogger(__name__)
 
-WORKERS = 4
+WORKERS = min(8, os.cpu_count() or 4)
 TIMEOUT_SECONDS = 120
 TRIES = 5
 PASSING_PROBLEMS = (TelegramNetworkError, TelegramRetryAfter, TelegramServerError, ClientError, TimeoutError)
@@ -28,6 +31,12 @@ class Sticker:
     emoji: str
 
 
+def source_hash(source: str, title: str, publisher: str, stickers: list[Sticker]) -> str:
+    """The same for the same finished packs, and different once anything in them would change."""
+    parts = [convert.VERSION, pack.VERSION, source, title, publisher, [(s.unique_id, s.kind, s.emoji) for s in stickers]]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
 @dataclass(frozen=True)
 class Result:
     packs: list[pack.PackFile]
@@ -36,6 +45,10 @@ class Result:
 
 Download = Callable[[str, Path], Awaitable[None]]
 Progress = Callable[[int, int], Awaitable[None]]
+
+
+async def pause(attempt: int, wait: float) -> None:
+    await asyncio.sleep(wait)
 
 
 async def keep_trying(action: Callable[[], Awaitable[None]], first_wait: float = 1.0) -> None:
@@ -48,13 +61,12 @@ async def keep_trying(action: Callable[[], Awaitable[None]], first_wait: float =
                 raise
             wait = max(first_wait * 2**attempt, getattr(error, "retry_after", 0))
             log.info("retrying in %.0fs: %s", wait, error)
-            await asyncio.sleep(wait)
+            await pause(attempt, wait)
 
 
 class Converter:
-    def __init__(self, data: Path, download: Download):
-        self.cache = data / "cache"
-        self.cache.mkdir(parents=True, exist_ok=True)
+    def __init__(self, folder: Path, download: Download):
+        self.folder = folder
         self.download = download
         self.slots = asyncio.Semaphore(WORKERS)
 
@@ -92,11 +104,11 @@ class Converter:
 
     async def webp(self, sticker: Sticker, animate: bool = False) -> Path:
         suffix = "-animated" if animate else ""
-        target = self.cache / f"{sticker.unique_id}-v{convert.VERSION}{suffix}.webp"
+        target = self.folder / f"{sticker.unique_id}{suffix}.webp"
         async with self.slots:
             if target.exists():
                 return target
-            source = self.cache / f"{sticker.unique_id}{suffix}.{sticker.kind}"
+            source = self.folder / f"{sticker.unique_id}{suffix}.{sticker.kind}"
             try:
                 await keep_trying(lambda: self.download(sticker.file_id, source))
                 await self.convert(sticker.kind, source, target, animate)
