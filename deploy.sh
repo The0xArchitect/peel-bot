@@ -3,7 +3,7 @@
 #
 #   ./deploy.sh
 #
-# Reads BOT_TOKEN, DATABASE_URL, DATABASE_URL_UNPOOLED, ADMIN_USER_ID and PUBLISHER from .env.
+# Reads PEEL_BOT_TOKEN, DATABASE_URL, DATABASE_URL_UNPOOLED, ADMIN_USER_ID and PUBLISHER from .env.
 # Needs gcloud (logged in) and uv. Set PROJECT or REGION to deploy elsewhere.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -22,6 +22,12 @@ if [ -n "$(git status --porcelain -- peel_bot Dockerfile pyproject.toml uv.lock)
     echo "Commit your changes first: images are named after the commit they contain." >&2
     exit 1
 fi
+
+# From .env only, even if the shell exports something by the same name for another project.
+for name in PEEL_BOT_TOKEN DATABASE_URL DATABASE_URL_UNPOOLED ADMIN_USER_ID PUBLISHER; do
+    export "$name=$(setting $name)"
+done
+: "${PEEL_BOT_TOKEN:?is missing from .env}" "${DATABASE_URL:?is missing from .env}" "${DATABASE_URL_UNPOOLED:?is missing from .env}"
 
 step "Services"
 gcloud services enable run.googleapis.com cloudtasks.googleapis.com secretmanager.googleapis.com \
@@ -44,8 +50,8 @@ save_secret() {
     done
     return 1
 }
-save_secret peel-bot-token "$(setting BOT_TOKEN)"
-save_secret peel-database-url "$(setting DATABASE_URL)"
+save_secret peel-bot-token "$PEEL_BOT_TOKEN"
+save_secret peel-database-url "$DATABASE_URL"
 
 step "Image"
 gcloud artifacts repositories describe peel --location "$REGION" >/dev/null 2>&1 ||
@@ -61,8 +67,7 @@ gcloud artifacts docker images describe "$IMAGE" >/dev/null 2>&1 ||
 step "Database"
 uv run --quiet python -m peel_bot.migrate
 
-SECRETS=BOT_TOKEN=peel-bot-token:latest,DATABASE_URL=peel-database-url:latest
-PUBLISHER=$(setting PUBLISHER)
+SECRETS=PEEL_BOT_TOKEN=peel-bot-token:latest,DATABASE_URL=peel-database-url:latest
 
 step "Worker"
 gcloud run deploy peel-worker --image "$IMAGE" --region "$REGION" --service-account "$ACCOUNT" --args worker \

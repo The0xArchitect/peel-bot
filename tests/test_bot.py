@@ -384,12 +384,12 @@ async def test_the_database_survives_a_lost_connection(db):
 
 
 def test_config(tmp_path, monkeypatch):
-    for name in ("BOT_TOKEN", "DATABASE_URL", "PUBLISHER"):
+    for name in ("PEEL_BOT_TOKEN", "DATABASE_URL", "PUBLISHER"):
         monkeypatch.delenv(name, raising=False)
     env = tmp_path / ".env"
-    with pytest.raises(SystemExit, match="BOT_TOKEN"):
+    with pytest.raises(SystemExit, match="PEEL_BOT_TOKEN"):
         load(env)
-    env.write_text('# note\nBOT_TOKEN="1:a=b"\nDATABASE_URL=postgresql://x?a=b\n')
+    env.write_text('# note\nPEEL_BOT_TOKEN="1:a=b"\nDATABASE_URL=postgresql://x?a=b\n')
     settings = load(env)
     assert settings.token == "1:a=b" and settings.database_url == "postgresql://x?a=b"
     assert settings.webhook_secret.isalnum() and "1:a" not in settings.webhook_secret

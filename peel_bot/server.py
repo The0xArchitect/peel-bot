@@ -81,7 +81,7 @@ async def register(url: str) -> None:
     async with make_bot(settings) as bot:
         await handlers.register(bot, settings, url.rstrip("/"), [int(admin)] if admin else [])
         info = await bot.get_webhook_info()
-        print("Webhook:", info.url, "| waiting updates:", info.pending_update_count)
+        print(f"@{(await bot.me()).username} webhook:", info.url, "| waiting updates:", info.pending_update_count)
 
 
 def main() -> None:

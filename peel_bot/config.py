@@ -33,11 +33,11 @@ def read_env(env_file: Path = Path(".env")) -> dict[str, str]:
 
 def load(env_file: Path = Path(".env")) -> Config:
     values = read_env(env_file)
-    for name in ("BOT_TOKEN", "DATABASE_URL"):
+    for name in ("PEEL_BOT_TOKEN", "DATABASE_URL"):
         if not values.get(name):
             raise SystemExit(f"{name} is missing. See .env.example.")
     return Config(
-        token=values["BOT_TOKEN"],
+        token=values["PEEL_BOT_TOKEN"],
         database_url=values["DATABASE_URL"],
         publisher=(values.get("PUBLISHER") or "Peel")[:128],
         worker_url=values.get("WORKER_URL", "").rstrip("/"),
