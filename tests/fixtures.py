@@ -47,7 +47,7 @@ def make_webm(path: Path, images: list[Image.Image], fps: int = 30, bitrate: str
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{width}x{height}",
          "-r", str(fps), "-i", "-", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", bitrate,
-         "-deadline", "realtime", "-cpu-used", "8", "-an", str(path)],
+         "-deadline", "realtime", "-cpu-used", "8", "-an", "-f", "webm", str(path)],
         input=b"".join(i.convert("RGBA").tobytes() for i in images), check=True,
     )
     return path

@@ -5,6 +5,7 @@ description = "Telegram bot that converts sticker sets into WhatsApp-ready packs
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "aiogram>=3.34,<4",
+    "magic-filter>=1.0.12",
     "pillow>=12",
     "rlottie-python>=1.3.8",
 ]
@@ -22,6 +23,8 @@ build-backend = "hatchling.build"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# aiogram's own plugin would import all of aiogram, slowly, in every worker.
+addopts = "-n 4 -p no:aiogram"
 testpaths = ["tests"]
 pythonpath = ["tests"]
 
