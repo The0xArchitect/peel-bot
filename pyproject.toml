@@ -2,7 +2,7 @@
 name = "peel-bot"
 version = "0.1.0"
 description = "Telegram bot that converts sticker sets into WhatsApp-ready packs"
-requires-python = ">=3.12,<3.14"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "aiogram>=3.34,<4",
     "pillow>=12",
@@ -21,4 +21,10 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+pythonpath = ["tests"]
+
+[tool.uv]
+# aiogram cannot be imported on some older patch releases, so let uv supply Python.
+python-preference = "only-managed"
