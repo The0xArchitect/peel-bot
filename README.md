@@ -1,6 +1,6 @@
 # Peel bot
 
-Send it a Telegram sticker and it sends back a pack that [Peel](../peel-app), the Android app, can add to WhatsApp.
+Send it a Telegram sticker and it sends back a pack that [Peel](https://github.com/The0xArchitect/peel-app), the Android app, can add to WhatsApp.
 Handles static (WEBP), animated (TGS) and video (WEBM) stickers.
 
 ## Set up
