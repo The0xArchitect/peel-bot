@@ -78,6 +78,8 @@ class OnlyOwner:
         user = data.get("event_from_user")
         if user and user.id in self.allowed:
             return await handler(event, data)
+        if user:
+            log.info("ignored user %s, who is not in ALLOWED_USER_IDS", user.id)
         if user and isinstance(event, Message) and event.chat.type == "private":
             await event.answer(
                 f"This bot is private. Your Telegram id is <code>{user.id}</code>.\n"
@@ -100,6 +102,7 @@ async def on_help(message: Message) -> None:
 @router.message(F.sticker)
 async def on_sticker(message: Message) -> None:
     sticker = message.sticker
+    log.info("got a %s sticker from set %s", to_sticker(sticker).kind, sticker.set_name)
     if sticker.type == "custom_emoji":
         await message.reply("That's a custom emoji. I can only convert stickers.")
         return
@@ -112,6 +115,7 @@ async def on_sticker(message: Message) -> None:
 
 @router.callback_query(F.data.in_({"pack", "collect"}))
 async def on_button(query: CallbackQuery, bot: Bot, **data) -> None:
+    log.info("button pressed: %s", query.data)
     replied = getattr(query.message, "reply_to_message", None)
     if not replied or not replied.sticker:
         await query.answer("I can't find that sticker any more. Please send it again.", show_alert=True)
@@ -192,7 +196,8 @@ async def deliver(
     name = f"<b>{escape(title)}</b>"
     status = await message.answer(f"{name}: waiting for the current job…" if busy.locked() else f"{name}: starting…")
     async with busy:
-        last = 0.0
+        log.info("converting %s: %d stickers", source, len(stickers))
+        started = last = time.monotonic()
 
         async def progress(done: int, total: int) -> None:
             nonlocal last
@@ -213,6 +218,8 @@ async def deliver(
             await say(status, f"{name}: something went wrong. The details are in the bot's log.")
             return False
 
+        log.info("converted %s in %.0fs: %d packs, %d failed", source, time.monotonic() - started,
+                 len(result.packs), len(result.failed))
         await say(status, f"{name}: sending…")
         for item in result.packs:
             kind = "animated" if item.animated else "static"
@@ -228,10 +235,13 @@ async def deliver(
 
 async def send(message: Message, item: pack.PackFile, caption: str) -> None:
     async def upload() -> None:
-        await message.answer_document(
+        sent = await message.answer_document(
             BufferedInputFile(item.data, item.filename), caption=caption,
             disable_content_type_detection=True, request_timeout=UPLOAD_SECONDS,
         )
+        # Android chooses which apps can open the file by this type.
+        log.info("sent %s (%d KB) as %s", item.filename, len(item.data) // 1024,
+                 sent.document.mime_type if sent.document else "unknown")
 
     await keep_trying(upload)
 
