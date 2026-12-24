@@ -1,0 +1,9 @@
+# Only what the Dockerfile copies is uploaded to Cloud Build.
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!README.md
+!peel_bot
+!peel_bot/**
+__pycache__
