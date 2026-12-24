@@ -5,7 +5,6 @@ If ADMIN_USER_ID is set, that user becomes an admin.
 """
 
 import asyncio
-import os
 from pathlib import Path
 
 import asyncpg
