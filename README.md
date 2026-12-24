@@ -19,7 +19,7 @@ Finished packs are remembered by Telegram file id, so a pack someone has already
 You need `gcloud` (logged in), `uv`, a Neon database, and a bot token from **@BotFather**.
 
 1. `cp .env.example .env` and fill it in. `neon env pull` writes the database lines.
-2. Commit your changes. Images are named after the commit.
+2. Commit your changes. Images are named after the last commit that changed the code.
 3. `./deploy.sh`
 
 The script creates whatever is missing, applies migrations, deploys both services and points Telegram's webhook at the new bot. Run it again for every release. It targets the project `alice-bikeshop` in `us-central1`; set `PROJECT` or `REGION` to change that.

@@ -10,7 +10,8 @@ cd "$(dirname "$0")"
 
 PROJECT=${PROJECT:-alice-bikeshop}
 REGION=${REGION:-us-central1} # near the database, and in Cloud Run's free tier
-IMAGE=$REGION-docker.pkg.dev/$PROJECT/peel/bot:$(git rev-parse --short HEAD)
+INPUTS=(peel_bot Dockerfile pyproject.toml uv.lock)
+IMAGE=$REGION-docker.pkg.dev/$PROJECT/peel/bot:$(git log -1 --format=%h -- "${INPUTS[@]}")
 ACCOUNT=peel-bot@$PROJECT.iam.gserviceaccount.com
 QUEUE=projects/$PROJECT/locations/$REGION/queues/peel-jobs
 export CLOUDSDK_CORE_PROJECT=$PROJECT CLOUDSDK_CORE_DISABLE_PROMPTS=1
@@ -18,7 +19,7 @@ export CLOUDSDK_CORE_PROJECT=$PROJECT CLOUDSDK_CORE_DISABLE_PROMPTS=1
 step() { printf '\n== %s\n' "$1"; }
 setting() { sed -n "s/^$1=//p" .env | tail -1 | sed -E "s/^[\"']|[\"']\$//g"; }
 
-if [ -n "$(git status --porcelain -- peel_bot Dockerfile pyproject.toml uv.lock)" ]; then
+if [ -n "$(git status --porcelain -- "${INPUTS[@]}")" ]; then
     echo "Commit your changes first: images are named after the commit they contain." >&2
     exit 1
 fi
@@ -56,10 +57,10 @@ save_secret peel-database-url "$DATABASE_URL"
 step "Image"
 gcloud artifacts repositories describe peel --location "$REGION" >/dev/null 2>&1 ||
     gcloud artifacts repositories create peel --location "$REGION" --repository-format docker
-# Old images would slowly outgrow the free storage.
+# One image is about 280 MB and the first 500 MB are free. Cloud Run keeps its own copy of what it runs.
 gcloud artifacts repositories set-cleanup-policies peel --location "$REGION" --no-dry-run --policy /dev/stdin >/dev/null <<'JSON'
 [{"name": "drop-old", "action": {"type": "Delete"}, "condition": {"tagState": "any", "olderThan": "1d"}},
- {"name": "keep-two", "action": {"type": "Keep"}, "mostRecentVersions": {"keepCount": 2}}]
+ {"name": "keep-latest", "action": {"type": "Keep"}, "mostRecentVersions": {"keepCount": 1}}]
 JSON
 gcloud artifacts docker images describe "$IMAGE" >/dev/null 2>&1 ||
     gcloud builds submit --region "$REGION" --tag "$IMAGE" --quiet --suppress-logs
