@@ -9,6 +9,9 @@ from dataclasses import dataclass
 
 from PIL import Image
 
+# Bump when finished files change, so saved packs are made again.
+VERSION = 1
+
 MIN_STICKERS = 3
 MAX_STICKERS = 30
 MAX_NAME = 128
